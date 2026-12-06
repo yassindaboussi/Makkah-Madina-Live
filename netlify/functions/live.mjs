@@ -11,7 +11,10 @@ const CHANNELS = {
 function liveIdIn(page) {
   const details = page.match(/"videoDetails":\{"videoId":"([\w-]{11})"/);
   const isLive = /"isLive(Now)?":true/.test(page);
-  return details && isLive ? details[1] : null;
+  if (details && isLive) return details[1];
+  // when live, the /live page's canonical link points to the live video
+  const canonical = page.match(/<link rel="canonical" href="https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})"/);
+  return canonical ? canonical[1] : null;
 }
 
 function json(body, status, cacheSeconds) {
@@ -36,11 +39,19 @@ export default async (req) => {
     const res = await fetch(`https://www.youtube.com/channel/${channel}/live`, {
       signal: AbortSignal.timeout(10000),
       // SOCS: cookie-consent answer, so a European server gets the page, not the consent form
-      headers: { "Accept-Language": "en", Cookie: "SOCS=CAI" },
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        Cookie: "SOCS=CAI; CONSENT=YES+",
+      },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const id = liveIdIn(await res.text());
-    if (!id) throw new Error("no live video found");
+    const page = await res.text();
+    const id = liveIdIn(page);
+    if (!id) {
+      const title = (page.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
+      throw new Error(`no live video found (page: "${title.slice(0, 80)}", ${res.url.slice(0, 80)})`);
+    }
     return json({ id, channel }, 200, 1800);
   } catch (err) {
     // short cache so it retries soon; the page falls back to the channel embed
