@@ -9,10 +9,11 @@
 // 1 hour, so at worst (Madina needs both channels) 3 searches x 24 = ~7,200 units/day.
 
 const CHANNELS = {
-  makkah: ["UCos52azQNBgW63_9uDJoPDA"], // youtube.com/@SaudiQuranTv
+  makkah: [{ channel: "UCos52azQNBgW63_9uDJoPDA" }], // youtube.com/@SaudiQuranTv
   madina: [
-    "UCROKYPep-UuODNwyipe6JMw", // youtube.com/@SaudiSunnahTv (official)
-    "UCFrVnrQF6kTrkDdFZoT9CTQ", // youtube.com/@NaimatIslamic (24/7 backup)
+    { channel: "UCROKYPep-UuODNwyipe6JMw" }, // youtube.com/@SaudiSunnahTv (official)
+    // youtube.com/@NaimatIslamic: 24/7 backup. It also streams Makkah, so pick by title.
+    { channel: "UCFrVnrQF6kTrkDdFZoT9CTQ", title: /medina|madinah|النبوية|المدينة/i },
   ],
 };
 const CACHE_OK = 3600; // 1 hour, also used for "not live" to protect the quota
@@ -32,20 +33,21 @@ function json(body, status, cacheSeconds) {
   });
 }
 
-async function findLiveId(channelId, key) {
+async function findLiveId({ channel: channelId, title }, key) {
   const url = new URL("https://www.googleapis.com/youtube/v3/search");
   url.search = new URLSearchParams({
-    part: "id",
+    part: "snippet", // same cost as "id", and gives the titles
     channelId,
     eventType: "live",
     type: "video",
-    maxResults: "1",
+    maxResults: "10",
     key,
   });
   const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
-  return data.items?.[0]?.id?.videoId || null;
+  const live = (data.items || []).filter((v) => !title || title.test(v.snippet?.title || ""));
+  return live[0]?.id?.videoId || null;
 }
 
 export default async (req) => {
@@ -57,9 +59,9 @@ export default async (req) => {
   if (!key) return json({ error: "YOUTUBE_API_KEY is not set" }, 500, CACHE_ERROR);
 
   try {
-    for (const channel of channels) {
-      const id = await findLiveId(channel, key);
-      if (id) return json({ id, channel }, 200, CACHE_OK);
+    for (const source of channels) {
+      const id = await findLiveId(source, key);
+      if (id) return json({ id, channel: source.channel }, 200, CACHE_OK);
     }
     return json({ id: null, error: "not live now" }, 200, CACHE_OK);
   } catch (err) {
