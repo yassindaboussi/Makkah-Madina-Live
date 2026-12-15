@@ -7,12 +7,20 @@
   <style>
     html, body { margin: 0; height: 100%; background: #000; }
     iframe { position: fixed; inset: 0; width: 100vw; height: 100vh; border: none; }
+    #offline { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+      justify-content: center; gap: 12px; padding: 24px; text-align: center; color: #e8e2d4;
+      font-family: system-ui, sans-serif; }
+    #offline p { margin: 0; color: #9a948a; }
   </style>
 </head>
 <body>
   <iframe id="player" title="Al-Masjid An-Nabawi live stream"
     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
     allowfullscreen></iframe>
+  <div id="offline" role="status">
+    <strong>The Madina broadcast is offline right now.</strong>
+    <p>It will start here by itself when it is back.</p>
+  </div>
   <script>
     // The live video id changes when the broadcast restarts, so it is looked up each time.
     var KEY = "madina";
@@ -20,13 +28,33 @@
     var PARAMS = "autoplay=1&mute=1&rel=0";
     var player = document.getElementById("player");
 
-    fetch("/.netlify/functions/live?ch=" + KEY)
-      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
-      .then(function (d) { player.src = "https://www.youtube.com/embed/" + d.id + "?" + PARAMS; })
-      .catch(function () {
-        // fallback: YouTube's "whatever is live on this channel" embed
-        player.src = "https://www.youtube.com/embed/live_stream?channel=" + CHANNEL + "&" + PARAMS;
-      });
+    var offline = document.getElementById("offline");
+    var RETRY_MS = 2 * 60 * 1000;
+
+    function show(id) {
+      offline.style.display = "none";
+      player.style.display = "block";
+      player.src = "https://www.youtube.com/embed/" + id + "?" + PARAMS;
+    }
+
+    function check() {
+      fetch("/.netlify/functions/live?ch=" + KEY)
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+        .then(function (d) {
+          if (d.id) return show(d.id);
+          // channel not live: show a message and check again later
+          player.style.display = "none";
+          player.removeAttribute("src");
+          offline.style.display = "flex";
+          setTimeout(check, RETRY_MS);
+        })
+        .catch(function () {
+          // lookup failed: try YouTube's "whatever is live on this channel" embed
+          player.src = "https://www.youtube.com/embed/live_stream?channel=" + CHANNEL + "&" + PARAMS;
+        });
+    }
+
+    check();
   </script>
 </body>
 </html>
